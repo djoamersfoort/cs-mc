@@ -3,3 +3,26 @@ version: '${version}'
 
 main: nl.djoleden.mc.cs.csmc
 api-version: '26.1'
+
+commands:
+  cs:
+    description: CS:MC help and admin commands
+    usage: /cs [start|stop|tp|regenerate|money]
+  join:
+    description: Join the Terrorists or Counter-Terrorists
+    usage: /join [t|ct|auto]
+    aliases: [csjoin]
+  leave:
+    description: Leave the CS:MC game
+    aliases: [csleave]
+  ready:
+    description: Toggle whether you are ready to start
+    aliases: [csready]
+  shop:
+    description: Open the buy menu
+    aliases: [buy, csshop]
+
+permissions:
+  csmc.admin:
+    description: Start/stop matches and rebuild the map
+    default: op

@@ -1,93 +1,208 @@
 package nl.djoleden.mc.cs;
 
+import nl.djoleden.mc.cs.game.GameManager;
+import nl.djoleden.mc.cs.items.Grenades;
+import nl.djoleden.mc.cs.items.Guns;
+import nl.djoleden.mc.cs.items.Items;
+import nl.djoleden.mc.cs.map.ArenaMap;
+import nl.djoleden.mc.cs.map.MapGenerator;
+import nl.djoleden.mc.cs.map.VoidGenerator;
+import nl.djoleden.mc.cs.pack.ResourcePack;
+import nl.djoleden.mc.cs.shop.Shop;
 import org.bukkit.*;
-import org.bukkit.entity.Entity;
-import org.bukkit.entity.LivingEntity;
-import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.Listener;
-import org.bukkit.event.block.Action;
-import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.inventory.ItemStack;
+import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.util.Vector;
 
-public final class csmc extends JavaPlugin implements Listener {
+
+public final class csmc extends JavaPlugin {
+
+    private GameManager game;
+    private Shop shop;
+    private Guns guns;
+    private Grenades grenades;
+    private ResourcePack resourcePack;
+    private nl.djoleden.mc.cs.game.MusicPlayer music;
 
     @Override
     public void onEnable() {
-        // Plugin startup logic
-        System.out.println("Started DJO CS:MC");
+        saveDefaultConfig();
+        Items.init(this);
 
-        getServer().getPluginManager().registerEvents(this, this);
+        game = new GameManager(this);
+        shop = new Shop(game);
+        guns = new Guns(game);
+        grenades = new Grenades(this, game);
+        resourcePack = new ResourcePack(this);
+        resourcePack.enable();
+        music = new nl.djoleden.mc.cs.game.MusicPlayer(this, game);
+        music.enable();
+
+        getServer().getPluginManager().registerEvents(new GameListener(this), this);
+        // Paper/Purpur tell us the address a player connected with; plain Spigot only via the login event
+        if (!ResourcePack.hasVirtualHost()) {
+            getServer().getPluginManager().registerEvents(new org.bukkit.event.Listener() {
+                @org.bukkit.event.EventHandler
+                @SuppressWarnings("deprecation")
+                public void onLogin(org.bukkit.event.player.PlayerLoginEvent e) {
+                    resourcePack.recordHost(e.getPlayer(), e.getHostname());
+                }
+            }, this);
+        }
+        Commands commands = new Commands(this);
+        for (String name : new String[]{"cs", "join", "leave", "ready", "shop"}) {
+            PluginCommand cmd = getCommand(name);
+            if (cmd != null) {
+                cmd.setExecutor(commands);
+                cmd.setTabCompleter(commands);
+            }
+        }
+
+        // Create (or load) the arena once the server has finished starting
+        Bukkit.getScheduler().runTask(this, this::setupWorld);
+        getLogger().info("Started DJO CS:MC");
     }
 
     @Override
     public void onDisable() {
-        // Plugin shutdown logic
-        System.out.println("Stopped DJO CS:MC");
+        if (game != null) game.shutdown();
+        if (grenades != null) grenades.clearAll();
+        if (resourcePack != null) resourcePack.disable();
+        if (music != null) music.disable();
+        getLogger().info("Stopped DJO CS:MC");
     }
 
-    NamespacedKey FIRE_RATE_KEY = new NamespacedKey(this, "fire_delay_ms");
+    public GameManager game() {
+        return game;
+    }
 
-    @SuppressWarnings("all")
-    private void gunfire(
-            Player p,
-            ItemStack gun,
-            Particle particle,
-            int range,
-            int damage,
-            int fireRate,
-            Sound sound,
-            float soundPitch,
-            int fireTicks,
-            float explosionSizeOnHit) {
-        if (p.hasCooldown(gun)) return;
+    public Shop shop() {
+        return shop;
+    }
 
-        p.playSound(p.getLocation(), sound, SoundCategory.PLAYERS, 1, soundPitch);
-        for (int i=0; i<range; i++) {
-            Vector v = p.getLocation().getDirection().clone();
-            v.add(new Vector(v.getX() * i, v.getY() * i, v.getZ() * i));
+    public Guns guns() {
+        return guns;
+    }
 
-            Location l = p.getLocation().add(0, 1.5, 0).add(v);
-            if (l.getBlock().getType().toString().contains("GLASS")) {
-                l.getBlock().setType(Material.AIR);
-                l.getWorld().playSound(l, Sound.BLOCK_GLASS_BREAK, SoundCategory.BLOCKS, 1, 1.5F);
+    public nl.djoleden.mc.cs.game.MusicPlayer music() {
+        return music;
+    }
+
+    public ResourcePack resourcePack() {
+        return resourcePack;
+    }
+
+    public Grenades grenades() {
+        return grenades;
+    }
+
+    private void setupWorld() {
+        for (ArenaMap map : ArenaMap.ALL) {
+            try {
+                setupMap(map);
+            } catch (Throwable ex) {
+                getLogger().severe("Could not set up map '" + map.displayName + "': " + ex);
+                ex.printStackTrace();
             }
-            if (l.getBlock().getType().isSolid()) {
-                if (explosionSizeOnHit > 0) l.getWorld().createExplosion(l, explosionSizeOnHit);
-                break;
-            }
+        }
+    }
 
-            p.getWorld().spawnParticle(particle, l, 2, 0, 0, 0, 0, null, true);
-            for (Entity e : l.getWorld().getNearbyEntities(l, 0.25, 0.25, 0.25)) {
-                if (e instanceof LivingEntity target && !e.equals(p)) {
-                    target.damage(damage);
-                    return;
+    private void setupMap(ArenaMap map) {
+        World world = new WorldCreator(map.worldName)
+                .generator(new VoidGenerator(map))
+                .generateStructures(false)
+                .environment(World.Environment.NORMAL)
+                .createWorld();
+        if (world == null) {
+            getLogger().severe("Could not create the world '" + map.worldName + "' for " + map.displayName);
+            return;
+        }
+
+        // Build the map first, so a problem with world settings can never leave an empty void
+        boolean built = MapGenerator.isBuilt(world, map);
+        int builtVersion = getConfig().getInt("map-versions." + map.id, 0);
+        if (!built || builtVersion != MapGenerator.VERSION) {
+            getLogger().info(built ? map.displayName + " is outdated, rebuilding..." : "Building " + map.displayName + "...");
+            buildMap(map, built);
+        } else {
+            getLogger().info("Map '" + map.displayName + "' found in world '" + map.worldName + "'.");
+            try {
+                MapGenerator.spawnMarkers(world, map);
+            } catch (RuntimeException ex) {
+                getLogger().warning("Could not spawn the bomb site markers: " + ex);
+            }
+        }
+
+        // Game rule names differ between server versions, so look them up by any of their names
+        rule(world, false, "ADVANCE_TIME", "DO_DAYLIGHT_CYCLE", "advance_time", "doDaylightCycle");
+        rule(world, false, "ADVANCE_WEATHER", "DO_WEATHER_CYCLE", "advance_weather", "doWeatherCycle");
+        rule(world, false, "SPAWN_MOBS", "DO_MOB_SPAWNING", "spawn_mobs", "doMobSpawning");
+        rule(world, false, "SPAWN_MONSTERS", "spawn_monsters");
+        rule(world, false, "SPAWN_PHANTOMS", "DO_INSOMNIA", "spawn_phantoms", "doInsomnia");
+        rule(world, false, "SPAWN_PATROLS", "DO_PATROL_SPAWNING", "spawn_patrols", "doPatrolSpawning");
+        rule(world, false, "SPAWN_WANDERING_TRADERS", "DO_TRADER_SPAWNING", "spawn_wandering_traders", "doTraderSpawning");
+        rule(world, false, "NATURAL_HEALTH_REGENERATION", "NATURAL_REGENERATION", "natural_health_regeneration", "naturalRegeneration");
+        rule(world, true, "IMMEDIATE_RESPAWN", "DO_IMMEDIATE_RESPAWN", "immediate_respawn", "doImmediateRespawn");
+        rule(world, false, "SHOW_DEATH_MESSAGES", "show_death_messages", "showDeathMessages");
+        rule(world, false, "SHOW_ADVANCEMENT_MESSAGES", "ANNOUNCE_ADVANCEMENTS", "show_advancement_messages", "announceAdvancements");
+        rule(world, false, "KEEP_INVENTORY", "keep_inventory", "keepInventory");
+        rule(world, false, "MOB_GRIEFING", "mob_griefing", "mobGriefing");
+        rule(world, false, "TNT_EXPLODES", "tnt_explodes", "tntExplodes");
+        rule(world, false, "BLOCK_DROPS", "DO_TILE_DROPS", "block_drops", "doTileDrops");
+        rule(world, false, "PROJECTILES_CAN_BREAK_BLOCKS", "projectiles_can_break_blocks", "projectilesCanBreakBlocks");
+        rule(world, 0, "RANDOM_TICK_SPEED", "random_tick_speed", "randomTickSpeed");
+        rule(world, false, "LOCATOR_BAR", "locator_bar", "locatorBar");
+        try {
+            world.setDifficulty(Difficulty.EASY);
+            world.setTime(map.time);
+            world.setStorm(map.snowing); // Frosthaven gets permanent gentle snowfall
+            world.setThundering(false);
+            world.setSpawnLocation(map.lobby(world));
+        } catch (RuntimeException ex) {
+            getLogger().warning("Could not apply world settings: " + ex);
+        }
+    }
+
+    /**
+     * Sets a game rule looked up by name (field name, key or legacy name), so that renamed rules on
+     * newer or older servers never break the plugin.
+     */
+    @SuppressWarnings("unchecked")
+    private void rule(World world, Object value, String... names) {
+        for (String name : names) {
+            GameRule<?> rule = null;
+            try {
+                rule = (GameRule<?>) GameRule.class.getField(name).get(null);
+            } catch (Throwable ignored) {
+            }
+            if (rule == null) {
+                try {
+                    rule = GameRule.getByName(name);
+                } catch (Throwable ignored) {
                 }
             }
+            if (rule == null) continue;
+            try {
+                world.setGameRule((GameRule<Object>) rule, value);
+                return;
+            } catch (Throwable ex) {
+                getLogger().warning("Could not set game rule " + name + ": " + ex);
+                return;
+            }
         }
-
-        p.setCooldown(gun, fireRate);
+        getLogger().fine("Game rule not available on this server: " + names[0]);
     }
 
-    @EventHandler
-    public void interaction(PlayerInteractEvent e) {
-        boolean validAction = (e.getAction().equals(Action.RIGHT_CLICK_AIR) || e.getAction().equals(Action.RIGHT_CLICK_BLOCK));
-        if (!e.hasItem() || !validAction || !e.getPlayer().getWorld().getName().equals("CS-MC")) return;
-
-        if (e.getItem().getType() == Material.IRON_HOE) {
-            e.setCancelled(true);
-            gunfire(e.getPlayer(), e.getItem(), Particle.END_ROD, 100, 12, 12, Sound.ENTITY_PLAYER_HURT, 0.5F, 0, 0);
-        } else if (e.getItem().getType() == Material.DIAMOND_HOE) {
-            e.setCancelled(true);
-            gunfire(e.getPlayer(), e.getItem(), Particle.END_ROD, 200, 14, 5, Sound.ENTITY_PLAYER_HURT, 0.5F, 0, 0);
-        } else if (e.getItem().getType() == Material.GOLDEN_HOE) {
-            e.setCancelled(true);
-            gunfire(e.getPlayer(), e.getItem(), Particle.FLAME, 150, 2, 2, Sound.ENTITY_ARROW_HIT_PLAYER, 2F, 80, 0);
-        } else if (e.getItem().getType() == Material.STONE_SHOVEL) {
-            e.setCancelled(true);
-            gunfire(e.getPlayer(), e.getItem(), Particle.LARGE_SMOKE, 80, 18, 40, Sound.ENTITY_ALLAY_HURT, 0.75F, 0, 0);
+    public void buildMap(ArenaMap map, boolean clearFirst) {
+        World world = map.world();
+        if (world == null) {
+            getLogger().severe("Can't build " + map.displayName + ": its world is not loaded");
+            return;
         }
+        long start = System.currentTimeMillis();
+        int blocks = new MapGenerator(world, map).build(clearFirst);
+        MapGenerator.spawnMarkers(world, map);
+        getConfig().set("map-versions." + map.id, MapGenerator.VERSION);
+        saveConfig();
+        getLogger().info("Generated map '" + map.displayName + "' (" + blocks + " blocks) in " + (System.currentTimeMillis() - start) + " ms");
     }
 }

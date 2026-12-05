@@ -1,0 +1,67 @@
+# CS:MC configuration
+
+# Maps: bazaar (Sandstone Bazaar), frosthaven (Frosthaven), temple (Overgrown Temple).
+# Each map gets its own world (cs_bazaar, cs_frosthaven, cs_temple), built automatically.
+# Players vote for the map in the lobby; this one is used when nobody votes.
+default-map: bazaar
+
+# Match
+rounds-to-win: 8
+min-players-per-team: 1
+start-countdown: 10
+# Stop players joining a team that already has more players
+team-balance: true
+
+# Halftime: teams switch sides, scores go with the players, money and kits reset.
+# after-round: 0 = automatic (one round before the win target, e.g. after round 7 when rounds-to-win is 8)
+halftime:
+  enabled: true
+  after-round: 0
+
+# Round timings (seconds)
+freeze-time: 10
+round-time: 115
+buy-time: 20
+round-end-time: 6
+
+# Bomb (seconds)
+bomb-timer: 40
+plant-time: 3
+defuse-time: 10
+defuse-time-kit: 5
+
+# Economy
+start-money: 800
+max-money: 16000
+
+# Weapon texture pack. It is sent to players when they join the game and removed
+# again when they leave, so it is only active in the CS:MC world.
+resource-pack:
+  enabled: true
+  # The plugin serves the pack itself on this port (TCP). It must be reachable by players,
+  # so open/forward it like the Minecraft port if your server is behind a firewall.
+  port: 8765
+  # Address players use to download the pack. Empty = the address they typed to connect.
+  host: ""
+  # Advanced: host plugins/CS-MC/csmc-weapons.zip yourself and put its direct URL here.
+  url: ""
+  prompt: "CS:MC weapon textures"
+  # How guns are turned in the right hand, as [x, y, z] degrees (left hand is mirrored).
+  # Change and restart if they don't point forward: [0, 90, 0] and [0, -90, 0] are the two sides.
+  gun-rotation:
+    first-person: [0, 90, 0]
+    third-person: [0, 90, 0]
+
+# Note-block soundtrack ("Rising of the Phoenix" by master[mind]). Plays during matches
+# (not in the lobby). live-volume is a multiplier while a round is being fought, so
+# footsteps stay audible. Players can use /cs music to mute it.
+music:
+  enabled: true
+  volume: 0.7
+  live-volume: 0.6
+
+# Internal: set by the plugin after it builds each map. Set one to 0 to force a rebuild.
+map-versions:
+  bazaar: 0
+  frosthaven: 0
+  temple: 0
